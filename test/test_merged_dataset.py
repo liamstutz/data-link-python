@@ -189,6 +189,21 @@ class GetMergedDatasetTest(unittest.TestCase):
                     six.u('WIKI/MSFT - column.3')]
         six.assertCountEqual(self, actual, expected)
 
+    def test_merged_data_fields_follow_selected_column_order(self):
+        data = MergedDataset(
+            [('NSE/OIL', {'column_index': [3, 1]}), 'WIKI/MSFT']).data()
+        self.assertEqual(data.column_names, ['Date'] + data.to_pandas().columns.tolist())
+        self.assertEqual(data[0].nse_oil_column3, 3)
+        self.assertEqual(data[0].nse_oil_column1, 444.3)
+        self.assertEqual(data[0].wiki_msft_column1, 444.3)
+
+    def test_merged_data_fields_exclude_unselected_columns(self):
+        data = MergedDataset(
+            [('NSE/OIL', {'column_index': [1, 2]}), 'WIKI/MSFT']).data()
+        self.assertEqual(data[0].wiki_msft_column1, 444.3)
+        self.assertEqual(data[0].wiki_msft_column3, 3)
+        self.assertNotIn('NSE/OIL - column.3', data.column_names)
+
     def test_get_merged_dataset_data_to_list(self):
         data = MergedDataset(
             [('NSE/OIL', {'column_index': [1, 2]}),

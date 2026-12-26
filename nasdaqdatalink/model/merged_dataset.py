@@ -90,9 +90,9 @@ class MergedDataset(ModelBase):
             # remove column_index if it exists because this would be per request data
             merged_data_metadata.pop('column_index', None)
 
-            # don't use self.column_names to prevent metadata api call
-            # instead, get the column_names from the dataset_data_objects
-            merged_data_metadata['column_names'] = self._merged_column_names_from(dataset_data_list)
+            # Rows follow the filtered frame, not the original API column order.
+            date_column = dataset_data_list[0].column_names[0]
+            merged_data_metadata['column_names'] = [date_column] + df.columns.tolist()
         return merged_data_metadata
 
     def _keep_column_indexes(self, index):
