@@ -26,6 +26,40 @@ class DataTest(unittest.TestCase):
         data = self.data_object.to_pandas()
         self.assertIsInstance(data, pandas.core.frame.DataFrame)
 
+    def test_mixed_dates_and_utc_timestamps_preserve_timezones(self):
+        result = Data.create_list_from_response({
+            'dataset_data': {
+                'data': [['2024-01-31', 1], ['2024-03-12T01:02:03Z', 2]],
+                'column_names': ['Date', 'Price']
+            }
+        }).to_pandas()
+        self.assertIsNone(result.index[0].tzinfo)
+        self.assertEqual(result.index[1], pandas.Timestamp('2024-03-12T01:02:03Z'))
+
+    def test_empty_dataset_keeps_datetime_index(self):
+        result = Data.create_list_from_response({
+            'dataset_data': {'data': [], 'column_names': ['Date', 'Price']}
+        }).to_pandas()
+        self.assertIsInstance(result.index, pandas.DatetimeIndex)
+        self.assertEqual(result.index.name, 'Date')
+        self.assertEqual(list(result.columns), ['Price'])
+        self.assertTrue(result.empty)
+
+    def test_datatable_keeps_datetime_type_without_observations(self):
+        for rows in ([], [[None, 'AAPL'], [None, 'MSFT']]):
+            with self.subTest(rows=rows):
+                result = Data.create_datatable_list_from_response({
+                    'datatable': {
+                        'data': rows,
+                        'columns': [{'name': 'as_of', 'type': 'Date'},
+                                    {'name': 'ticker', 'type': 'String'}]
+                    },
+                    'meta': {'next_cursor_id': None}
+                }).to_pandas()
+                self.assertTrue(pandas.api.types.is_datetime64_any_dtype(result['as_of']))
+                self.assertTrue(result['as_of'].isna().all())
+                self.assertEqual(result['ticker'].tolist(), [row[1] for row in rows])
+
     def test_pandas_dataframe_index_is_datetime(self):
         df = self.data_object.to_pandas()
         self.assertEqual(df.index.name, 'Date')

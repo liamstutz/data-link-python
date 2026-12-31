@@ -2,6 +2,15 @@ import pandas as pd
 from nasdaqdatalink.errors.data_link_error import ColumnNotFound
 
 
+def _convert_dates(column):
+    try:
+        return pd.to_datetime(column)
+    except ValueError:
+        # A mix of dates and timezone-aware timestamps cannot share a
+        # datetime dtype. Preserve the individual timestamps in that case.
+        return column.apply(pd.to_datetime)
+
+
 class DataMixin(object):
     # DataFrame will respect order of input list of list
     def to_pandas(self, keep_column_indexes=[]):
@@ -14,11 +23,11 @@ class DataMixin(object):
             df = pd.DataFrame(data=data, columns=self.columns)
             for index, column_type in enumerate(self.column_types):
                 if column_type == 'Date':
-                    df[self.columns[index]] = df[self.columns[index]].apply(pd.to_datetime)
+                    df[self.columns[index]] = _convert_dates(df[self.columns[index]])
         else:
             df = pd.DataFrame(data=data, columns=self.column_names)
             # ensure our first column of time series data is of pd.datetime
-            df[self.column_names[0]] = df[self.column_names[0]].apply(pd.to_datetime)
+            df[self.column_names[0]] = _convert_dates(df[self.column_names[0]])
             df.set_index(self.column_names[0], inplace=True)
 
         # unfortunately to_records() cannot handle unicode in 2.7
