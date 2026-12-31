@@ -1,10 +1,13 @@
+from io import BytesIO
 import json
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import unittest
 
 import httpretty
 import six
-from mock import call, mock_open, patch
+from mock import call, patch
 from six.moves.urllib.parse import urlparse
 
 from nasdaqdatalink.api_config import ApiConfig
@@ -109,6 +112,49 @@ class GetDatatableDatasetTest(ModifyRetrySettingsTestCase):
                              metadata, [u'datatable_code', u'id', u'name', u'vendor_code'])
 
 
+class DownloadFileTest(unittest.TestCase):
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.path = self.folder / 'AUSBS_D.zip'
+        self.table = Datatable('AUSBS/D')
+
+    def download(self, response, destination):
+        with patch('nasdaqdatalink.model.datatable.urlopen', return_value=response):
+            self.table._download_file_with_link(str(destination), 'test-link', self.table.code)
+
+    def test_read_failure_preserves_previous_export(self):
+        self.path.write_bytes(b'previous')
+        response = BytesIO()
+        response.headers = {}
+        with patch.object(response, 'read', side_effect=[b'partial', OSError('read failed')]):
+            with self.assertRaisesRegex(OSError, 'read failed'):
+                self.download(response, self.path)
+        self.assertEqual(self.path.read_bytes(), b'previous')
+        self.assertTrue(response.closed)
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_short_download_leaves_no_export(self):
+        response = BytesIO(b'short')
+        response.headers = {'Content-Length': '10'}
+        with self.assertRaisesRegex(IOError, 'Incomplete'):
+            self.download(response, self.folder)
+        self.assertTrue(response.closed)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_complete_export_replaces_destination(self):
+        self.path.write_bytes(b'previous')
+        payload = b'x' * (self.table.BULK_CHUNK_SIZE + 1)
+        response = BytesIO(payload)
+        response.headers = {'Content-Length': str(len(payload))}
+        self.download(response, self.folder)
+        self.assertTrue(response.closed)
+        self.assertEqual(self.path.read_bytes(), payload)
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+
 class ExportDataTableTest(unittest.TestCase):
 
     @classmethod
@@ -150,7 +196,10 @@ class ExportDataTableTest(unittest.TestCase):
 
     @parameterized.expand(['GET', 'POST'])
     def test_download_generated_file(self, request_method):
-        m = mock_open()
+        if request_method == 'POST':
+            RequestType.USE_GET_REQUEST = False
+        response = BytesIO(b'export')
+        response.headers = {}
 
         httpretty.register_uri(getattr(httpretty, request_method),
                                re.compile(
@@ -165,10 +214,11 @@ class ExportDataTableTest(unittest.TestCase):
                                }),
                                status=200)
 
-        with patch('nasdaqdatalink.model.datatable.urlopen', m, create=True):
-            self.datatable.download_file('.', params={})
-
-        self.assertEqual(m.call_count, 1)
+        with TemporaryDirectory() as folder:
+            with patch('nasdaqdatalink.model.datatable.urlopen', return_value=response) as m:
+                self.datatable.download_file(folder, params={})
+            self.assertEqual(m.call_count, 1)
+            self.assertEqual((Path(folder) / 'AUSBS_D.zip').read_bytes(), b'export')
 
     @parameterized.expand(['GET', 'POST'])
     def test_bulk_download_raises_exception_when_no_path(self, request_method):

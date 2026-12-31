@@ -1,4 +1,5 @@
 import os
+from tempfile import NamedTemporaryFile
 from time import sleep
 
 from six.moves.urllib.request import urlopen
@@ -72,14 +73,23 @@ class Datatable(GetOperation, ListOperation, ModelBase):
             file_path = os.path.join(file_or_folder_path,
                                      '{}.{}'.format(code_name.replace('/', '_'), 'zip'))
 
-        res = urlopen(file_link)
-
-        with open(file_path, 'wb') as fd:
-            while True:
-                chunk = res.read(self.BULK_CHUNK_SIZE)
-                if not chunk:
-                    break
-                fd.write(chunk)
+        # Keep the previous export intact until the entire response has
+        # been written and closed. Stage beside it for a same-filesystem rename.
+        temporary_path = None
+        try:
+            with urlopen(file_link) as res, NamedTemporaryFile(
+                    dir=os.path.dirname(os.path.abspath(file_path)), delete=False) as fd:
+                temporary_path = fd.name
+                expected = res.headers.get('Content-Length')
+                for chunk in iter(lambda: res.read(self.BULK_CHUNK_SIZE), b''):
+                    fd.write(chunk)
+                if expected is not None and fd.tell() != int(expected):
+                    raise IOError('Incomplete datatable download')
+            os.replace(temporary_path, file_path)
+            temporary_path = None
+        finally:
+            if temporary_path is not None:
+                os.unlink(temporary_path)
 
         log.debug(
             "File path: %s",
